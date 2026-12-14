@@ -1,0 +1,7 @@
+package-as: RatCatcherNotes
+
+ignore:
+  - .github
+  - .pkgmeta
+  - README.md
+  - images
