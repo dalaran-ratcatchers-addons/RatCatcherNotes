@@ -43,9 +43,9 @@ local function Short(full) return Ambiguate(full, "none") end
 
 -- ** Data **
 -- db.players[key] = { name = "Name-Realm", notes = { [author] = { text, rating, t, got } } }
--- rating is 1 (positive), -1 (negative) or 0/nil (none).
+-- rating is 1 (positive), -1 (negative) or 0/nil (neutral).
 -- t is when the author wrote it (server time), got is when it reached this client.
--- A deleted note is kept with text "" and no rating until it is old, so the deletion reaches everyone.
+-- A deleted note is kept with text "" and a neutral rating until it is old, so the deletion reaches everyone.
 
 local RATING_ICON = {
 	[1] = "|TInterface\\RaidFrame\\ReadyCheck-Ready:0|t",
@@ -263,7 +263,7 @@ local function OnAddonMessage(text, sender)
 	end
 end
 
--- Writing your own note on a player. No text and no rating deletes it.
+-- Writing your own note on a player. No text and a neutral rating deletes it.
 local function SetMyNote(target, text, rating)
 	text, rating = Clean(text), rating or 0
 	local p = GetPlayer(target, true)
@@ -432,14 +432,14 @@ local mineLabel = UI:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 mineLabel:SetPoint("TOPLEFT", 222, -236)
 mineLabel:SetText("Your note")
 
--- Rating: positive / none / negative, picked like radio buttons
+-- Rating: positive / neutral / negative, picked like radio buttons
 local editRating = 0
 local ratingButtons = {}
 local UpdateButtons
 local x = 300
 for _, choice in ipairs({
 	{ value = 1, label = RATING_ICON[1] .. " |cff20ff20Positive|r" },
-	{ value = 0, label = "None" },
+	{ value = 0, label = "Neutral" },
 	{ value = -1, label = RATING_ICON[-1] .. " |cffff2020Negative|r" },
 }) do
 	local button = CreateFrame("CheckButton", nil, UI, "UIRadioButtonTemplate")

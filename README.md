@@ -2,12 +2,12 @@
 
 <img src="images/ratcatchernotes-curseforge.png" alt="RatCatcher Notes" width="200">
 
-A World of Warcraft addon for notes and positive or negative ratings on players. Notes are shared with your guild and appear when you hover over a player.
+A World of Warcraft addon for notes and positive, neutral or negative ratings on players. Notes are shared with your guild and appear when you hover over a player.
 
 ## Features
 
 - **Notes per author.** Every note belongs to the character who wrote it, so several guild members can each have their own note on the same player. You can only edit or delete your own.
-- **Positive or negative rating.** Mark a player with a green check or a red cross, with or without a written note.
+- **Positive, neutral or negative rating.** Mark a player as Positive (green check), Neutral or Negative (red cross), with or without a written note. Neutral is the default.
 - **See it on hover.** A player's tooltip shows how many notes they have, the count of positive and negative ratings, and the latest notes with their authors.
 - **Guild sync.** Notes and ratings are shared automatically with guild members who have the addon. When you log in, you get everything that changed while you were away. Deletions are shared too.
 - **Right-click menu.** Right-click a player on unit frames, in chat or in the guild roster and choose "RatCatcher note".
