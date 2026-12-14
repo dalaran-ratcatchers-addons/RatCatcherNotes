@@ -1,0 +1,10 @@
+## Interface: 16001
+## Title: RatCatcher Notes
+## Notes: Notes about players, written per author and shared with your guild
+## Author: Per
+## Version: 1.1.0
+## IconTexture: Interface\Icons\inv_misc_note_01
+## SavedVariables: RatCatcherNotesDB
+## AddonCompartmentFunc: RatCatcherNotes_Toggle
+
+RatCatcherNotes.lua

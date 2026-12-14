@@ -1,0 +1,725 @@
+-- RatCatcher Notes: notes about players. Every note belongs to the character who wrote it,
+-- so several people can have their own note on the same player. Notes are shared with the guild.
+
+local PREFIX = "RatCatchNotes"
+local MAX_LEN = 1000			-- characters in one note
+local CHUNK = 220				-- payload bytes per addon message (limit is 255 with the header)
+local TOMBSTONE_DAYS = 90		-- how long a deleted note is remembered, so the deletion spreads
+local TOOLTIP_NOTES = 3			-- notes shown in a unit tooltip
+
+local db, me, myRealm
+local Refresh					-- UI refresh, set further down
+
+local function Now() return GetServerTime() end
+
+-- In instances and in combat the game can hand addons secret values; looking into one raises an error.
+local function NotSecret(value)
+	if issecretvalue and issecretvalue(value) then return nil end
+	return value
+end
+
+local function IsMe(sender)
+	return sender == me or Ambiguate(sender, "none") == UnitName("player")
+end
+
+-- ** Names **
+
+-- "Name-Realm", with the realm written as the game normalizes it (no spaces or hyphens).
+local function FullName(name, realm)
+	if type(name) ~= "string" or name == "" then return nil end
+	if not realm or realm == "" then
+		local n, r = strsplit("-", name, 2)
+		name, realm = n, r
+	end
+	realm = realm and realm:gsub("[%s%-]", "") or ""
+	if realm == "" or realm:lower() == myRealm:lower() then realm = myRealm end
+	name = name:gsub("^%l", string.upper)
+	return name .. "-" .. realm
+end
+
+local function Key(full) return full:lower() end
+
+local function Short(full) return Ambiguate(full, "none") end
+
+-- ** Data **
+-- db.players[key] = { name = "Name-Realm", notes = { [author] = { text, rating, t, got } } }
+-- rating is 1 (positive), -1 (negative) or 0/nil (none).
+-- t is when the author wrote it (server time), got is when it reached this client.
+-- A deleted note is kept with text "" and no rating until it is old, so the deletion reaches everyone.
+
+local RATING_ICON = {
+	[1] = "|TInterface\\RaidFrame\\ReadyCheck-Ready:0|t",
+	[-1] = "|TInterface\\RaidFrame\\ReadyCheck-NotReady:0|t",
+}
+
+local function IsLive(n) return n.text ~= "" or (n.rating or 0) ~= 0 end
+
+-- e.g. "2 [+] 1 [-]" with icons, or "" when nobody has rated
+local function RatingSummary(notes)
+	local pos, neg = 0, 0
+	for _, n in ipairs(notes) do
+		if n.rating == 1 then pos = pos + 1 elseif n.rating == -1 then neg = neg + 1 end
+	end
+	local parts = {}
+	if pos > 0 then table.insert(parts, "|cff20ff20" .. pos .. "|r " .. RATING_ICON[1]) end
+	if neg > 0 then table.insert(parts, "|cffff2020" .. neg .. "|r " .. RATING_ICON[-1]) end
+	return table.concat(parts, "  ")
+end
+
+local function GetPlayer(full, create)
+	if not full then return nil end
+	local p = db.players[Key(full)]
+	if not p and create then
+		p = { name = full, notes = {} }
+		db.players[Key(full)] = p
+	end
+	return p
+end
+
+local function LiveNotes(p)
+	local list = {}
+	if p then
+		for author, n in pairs(p.notes) do
+			if IsLive(n) then
+				table.insert(list, { author = author, text = n.text, rating = n.rating or 0, t = n.t })
+			end
+		end
+		table.sort(list, function(a, b) return a.t > b.t end)
+	end
+	return list
+end
+
+local function Clean(text)
+	text = (text or ""):gsub("|", ""):gsub("[%c]", function(c) return c == "\n" and c or "" end)
+	text = strtrim(text)
+	if #text > MAX_LEN then text = text:sub(1, MAX_LEN) end
+	return text
+end
+
+-- Returns true if this changed what we know.
+local function ApplyRecord(target, author, t, rating, text)
+	if t > Now() + 300 then return false end
+	local p = GetPlayer(target, true)
+	local n = p.notes[author]
+	if n and n.t >= t then return false end
+	p.notes[author] = { text = text, rating = rating, t = t, got = Now() }
+	return true
+end
+
+local function Prune()
+	local old = Now() - TOMBSTONE_DAYS * 86400
+	for key, p in pairs(db.players) do
+		local any = false
+		for author, n in pairs(p.notes) do
+			if not IsLive(n) and (n.got or n.t) < old then
+				p.notes[author] = nil
+			else
+				any = true
+			end
+		end
+		if not any then db.players[key] = nil end
+	end
+end
+
+-- ** Guild sync **
+-- D^id^i^n^payload   part i of n of a note record (records are split to fit a message)
+-- Q^since            "send me everything that reached you after since"
+-- A record is target^author^t^rating^text, with ~ and newlines escaped in the text.
+
+local queue, pumping = {}, false
+
+local function Pump()
+	local m = queue[1]
+	if not m or not IsInGuild() then
+		wipe(queue)
+		pumping = false
+		return
+	end
+	local result = C_ChatInfo.SendAddonMessage(PREFIX, m, "GUILD")
+	local R = Enum and Enum.SendAddonMessageResult
+	if R and type(result) == "number" and (result == R.AddonMessageThrottle or result == R.ChannelThrottle) then
+		C_Timer.After(1, Pump)	-- try the same message again
+		return
+	end
+	table.remove(queue, 1)
+	C_Timer.After(0.3, Pump)
+end
+
+local function Send(msg)
+	if not IsInGuild() then return end
+	table.insert(queue, msg)
+	if not pumping then
+		pumping = true
+		Pump()
+	end
+end
+
+local function Escape(s) return (s:gsub("~", "~~"):gsub("\n", "~n")) end
+local function Unescape(s) return (s:gsub("~(.)", function(c) return c == "n" and "\n" or c end)) end
+
+local nextId = 0
+local function SendRecord(target, author, n)
+	local data = table.concat({ target, author, n.t, n.rating or 0, Escape(n.text) }, "^")
+	nextId = nextId % 999 + 1
+	local parts = math.max(1, math.ceil(#data / CHUNK))
+	for i = 1, parts do
+		Send(string.format("D^%d^%d^%d^%s", nextId, i, parts, data:sub((i - 1) * CHUNK + 1, i * CHUNK)))
+	end
+end
+
+-- Answering a request: whoever starts first keeps going, the others wait and only
+-- send what nobody else has sent meanwhile.
+local pending, pendingOrder = {}, {}
+local feeding, feedStarted = false, false
+local lastForeignData, lastIncomingData = 0, 0
+
+local function RecordId(target, author) return Key(target) .. "^" .. author end
+
+local function Feed()
+	if #queue > 0 or (not feedStarted and GetTime() - lastForeignData < 3) then
+		C_Timer.After(1, Feed)
+		return
+	end
+	local entry = table.remove(pendingOrder, 1)
+	if not entry then
+		feeding, feedStarted = false, false
+		return
+	end
+	feedStarted = true
+	local rid = RecordId(entry.p.name, entry.author)
+	local n = entry.p.notes[entry.author]
+	if pending[rid] and n then SendRecord(entry.p.name, entry.author, n) end
+	pending[rid] = nil
+	C_Timer.After(0.1, Feed)
+end
+
+-- Queue every record that reached us after since; delay = seconds before starting.
+local function Offer(since, delay)
+	for _, p in pairs(db.players) do
+		for author, n in pairs(p.notes) do
+			local rid = RecordId(p.name, author)
+			if (n.got or n.t) > since and not pending[rid] then
+				pending[rid] = n.t
+				table.insert(pendingOrder, { p = p, author = author })
+			end
+		end
+	end
+	if not feeding and #pendingOrder > 0 then
+		feeding = true
+		C_Timer.After(delay, Feed)
+	end
+end
+
+local function HandleRecord(data)
+	local target, author, t, rating, text = data:match("^([^%^]+)%^([^%^]+)%^(%d+)%^(%-?%d)%^(.*)$")
+	t, rating = tonumber(t), tonumber(rating)
+	if not t or not rating then return end
+	rating = math.max(-1, math.min(1, rating))
+	target = FullName(target)
+	if not target or not author:find("-", 1, true) then return end
+	text = Clean(Unescape(text))
+	local rid = RecordId(target, author)
+	if pending[rid] and t >= pending[rid] then pending[rid] = nil end
+	if ApplyRecord(target, author, t, rating, text) and Refresh then Refresh() end
+end
+
+local partial = {}
+local function OnData(sender, id, i, n, payload)
+	i, n = tonumber(i), tonumber(n)
+	if not i or not n or n < 1 or n > 20 or i < 1 or i > n then return end
+	local now = GetTime()
+	for k, b in pairs(partial) do
+		if now - b.at > 60 then partial[k] = nil end
+	end
+	local k = sender .. "#" .. id
+	local b = partial[k]
+	if not b or b.n ~= n then
+		b = { n = n, count = 0, parts = {} }
+		partial[k] = b
+	end
+	b.at = now
+	if not b.parts[i] then
+		b.parts[i] = payload
+		b.count = b.count + 1
+	end
+	if b.count == n then
+		partial[k] = nil
+		HandleRecord(table.concat(b.parts))
+	end
+end
+
+local function OnAddonMessage(text, sender)
+	if IsMe(sender) then return end
+	db.lastPeer = Now()
+	local id, i, n, payload = text:match("^D%^(%d+)%^(%d+)%^(%d+)%^(.*)$")
+	if id then
+		lastForeignData, lastIncomingData = GetTime(), GetTime()
+		OnData(sender, id, i, n, payload)
+		return
+	end
+	local since = text:match("^Q%^(%d+)$")
+	if since then
+		Offer(tonumber(since), 2 + math.random() * 4)
+	end
+end
+
+-- Writing your own note on a player. No text and no rating deletes it.
+local function SetMyNote(target, text, rating)
+	text, rating = Clean(text), rating or 0
+	local p = GetPlayer(target, true)
+	local old = p.notes[me]
+	if not old and text == "" and rating == 0 then return end
+	if old and old.text == text and (old.rating or 0) == rating then return end
+	local t = Now()
+	if old and old.t >= t then t = old.t + 1 end
+	local n = { text = text, rating = rating, t = t, got = t }
+	p.notes[me] = n
+	SendRecord(p.name, me, n)
+	if Refresh then Refresh() end
+end
+
+-- ** Tooltip **
+
+local marked = false
+
+local function FirstLine(text, max)
+	local line = text:match("^[^\n]*")
+	if #line > max then
+		line = line:sub(1, max):gsub("[\128-\191]*$", ""):gsub("[\192-\255]$", "") .. "..."
+	elseif #line < #text then
+		line = line .. " ..."
+	end
+	return line
+end
+
+local function OnUnitTooltip(tooltip)
+	if marked or not db or tooltip ~= GameTooltip or tooltip:IsForbidden() then return end
+	local _, unit = tooltip:GetUnit()
+	unit = NotSecret(unit)
+	if type(unit) ~= "string" or not NotSecret(UnitIsPlayer(unit)) then return end
+	local name, realm = UnitFullName(unit)
+	name, realm = NotSecret(name), NotSecret(realm)
+	if type(name) ~= "string" then return end
+	local notes = LiveNotes(GetPlayer(FullName(name, type(realm) == "string" and realm or nil)))
+	if #notes == 0 then return end
+	marked = true
+	local summary = RatingSummary(notes)
+	tooltip:AddLine(string.format("|TInterface\\Icons\\inv_misc_note_01:0|t RatCatcher Notes (%d)%s", #notes,
+		summary ~= "" and "   " .. summary or ""), 1, 0.5, 0)
+	for i = 1, math.min(#notes, TOOLTIP_NOTES) do
+		local n = notes[i]
+		tooltip:AddLine(string.format("%s|cffffd100%s:|r %s", RATING_ICON[n.rating] and RATING_ICON[n.rating] .. " " or "",
+			Short(n.author), FirstLine(n.text, 80)), 0.9, 0.9, 0.9, true)
+	end
+	if #notes > TOOLTIP_NOTES then
+		tooltip:AddLine(string.format("+%d more, /rcn %s", #notes - TOOLTIP_NOTES, name), 0.6, 0.6, 0.6)
+	end
+	tooltip:Show()
+end
+
+-- ** UI **
+
+local selected		-- "Name-Realm" of the player shown on the right
+
+local UI = CreateFrame("Frame", "RatCatcherNotesFrame", UIParent, "BasicFrameTemplateWithInset")
+UI:SetSize(580, 430)
+UI:SetPoint("CENTER")
+UI:SetFrameStrata("HIGH")
+UI:SetMovable(true)
+UI:SetClampedToScreen(true)
+UI:EnableMouse(true)
+UI:RegisterForDrag("LeftButton")
+UI:SetScript("OnDragStart", UI.StartMoving)
+UI:SetScript("OnDragStop", function(self)
+	self:StopMovingOrSizing()
+	local point, _, relativePoint, x, y = self:GetPoint()
+	db.point = { point, relativePoint, x, y }
+end)
+UI:Hide()
+table.insert(UISpecialFrames, "RatCatcherNotesFrame")
+
+local title = UI:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+title:SetPoint("TOP", 0, -5)
+title:SetText("RatCatcher Notes")
+
+local footer = UI:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+footer:SetPoint("BOTTOMLEFT", 14, 12)
+
+-- Left: search and list of players with notes
+
+local search = CreateFrame("EditBox", nil, UI, "InputBoxTemplate")
+search:SetSize(168, 20)
+search:SetPoint("TOPLEFT", 20, -32)
+search:SetAutoFocus(false)
+local searchHint = search:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+searchHint:SetPoint("LEFT", 2, 0)
+searchHint:SetText("Search, or name + Enter")
+
+local ROWS, ROW_H = 15, 20
+local list = CreateFrame("ScrollFrame", "RatCatcherNotesList", UI, "FauxScrollFrameTemplate")
+list:SetPoint("TOPLEFT", 12, -58)
+list:SetSize(176, ROWS * ROW_H)
+
+local shown = {}
+local rows = {}
+local UpdateList
+
+for i = 1, ROWS do
+	local row = CreateFrame("Button", nil, UI)
+	row:SetSize(176, ROW_H)
+	row:SetPoint("TOPLEFT", list, "TOPLEFT", 0, -(i - 1) * ROW_H)
+	row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+	row.sel = row:CreateTexture(nil, "BACKGROUND")
+	row.sel:SetAllPoints()
+	row.sel:SetColorTexture(1, 0.82, 0, 0.18)
+	row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	row.text:SetPoint("LEFT", 6, 0)
+	row.text:SetPoint("RIGHT", -4, 0)
+	row.text:SetJustifyH("LEFT")
+	row:SetScript("OnClick", function(self)
+		selected = self.full
+		Refresh()
+	end)
+	rows[i] = row
+end
+
+UpdateList = function()
+	local total = #shown
+	FauxScrollFrame_Update(list, total, ROWS, ROW_H)
+	local offset = FauxScrollFrame_GetOffset(list)
+	for i = 1, ROWS do
+		local row, entry = rows[i], shown[i + offset]
+		if entry then
+			row.full = entry.name
+			row.text:SetText(string.format("%s |cff808080(%d)|r%s %s", Short(entry.name), entry.count,
+				entry.mine and " |cffff8000*|r" or "", entry.summary))
+			row.sel:SetShown(selected ~= nil and Key(selected) == Key(entry.name))
+			row:Show()
+		else
+			row:Hide()
+		end
+	end
+end
+list:SetScript("OnVerticalScroll", function(self, offset)
+	FauxScrollFrame_OnVerticalScroll(self, offset, ROW_H, UpdateList)
+end)
+
+-- Right: the selected player's notes
+
+local header = UI:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+header:SetPoint("TOPLEFT", 222, -32)
+header:SetPoint("RIGHT", -16, 0)
+header:SetJustifyH("LEFT")
+
+local othersLabel = UI:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+othersLabel:SetPoint("TOPLEFT", 222, -58)
+othersLabel:SetText("Notes from others")
+
+local readScroll = CreateFrame("ScrollFrame", nil, UI, "UIPanelScrollFrameTemplate")
+readScroll:SetPoint("TOPLEFT", 222, -74)
+readScroll:SetSize(322, 150)
+local readChild = CreateFrame("Frame", nil, readScroll)
+readChild:SetSize(322, 1)
+readScroll:SetScrollChild(readChild)
+local readText = readChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+readText:SetPoint("TOPLEFT")
+readText:SetWidth(318)
+readText:SetJustifyH("LEFT")
+readText:SetJustifyV("TOP")
+readText:SetSpacing(2)
+
+local mineLabel = UI:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+mineLabel:SetPoint("TOPLEFT", 222, -236)
+mineLabel:SetText("Your note")
+
+-- Rating: positive / none / negative, picked like radio buttons
+local editRating = 0
+local ratingButtons = {}
+local UpdateButtons
+local x = 300
+for _, choice in ipairs({
+	{ value = 1, label = RATING_ICON[1] .. " |cff20ff20Positive|r" },
+	{ value = 0, label = "None" },
+	{ value = -1, label = RATING_ICON[-1] .. " |cffff2020Negative|r" },
+}) do
+	local button = CreateFrame("CheckButton", nil, UI, "UIRadioButtonTemplate")
+	button:SetSize(16, 16)
+	button:SetPoint("LEFT", mineLabel, "LEFT", x - 222, 0)
+	button.value = choice.value
+	local label = UI:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	label:SetPoint("LEFT", button, "RIGHT", 2, 0)
+	label:SetText(choice.label)
+	button:SetHitRectInsets(0, -label:GetStringWidth() - 4, 0, 0)
+	button:SetScript("OnClick", function(self)
+		editRating = self.value
+		UpdateButtons()
+	end)
+	table.insert(ratingButtons, button)
+	x = x + 26 + label:GetStringWidth() + 14
+end
+
+local editBg = CreateFrame("Frame", nil, UI, "BackdropTemplate")
+editBg:SetPoint("TOPLEFT", 216, -252)
+editBg:SetSize(350, 120)
+editBg:SetBackdrop({
+	bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+	edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+	tile = true, tileSize = 16, edgeSize = 12,
+	insets = { left = 3, right = 3, top = 3, bottom = 3 },
+})
+editBg:SetBackdropColor(0, 0, 0, 0.6)
+editBg:SetBackdropBorderColor(0.6, 0.6, 0.6)
+
+local editScroll = CreateFrame("ScrollFrame", nil, editBg, "UIPanelScrollFrameTemplate")
+editScroll:SetPoint("TOPLEFT", 8, -8)
+editScroll:SetPoint("BOTTOMRIGHT", -28, 8)
+local editBox = CreateFrame("EditBox", nil, editScroll)
+editBox:SetMultiLine(true)
+editBox:SetAutoFocus(false)
+editBox:SetFontObject(ChatFontNormal)
+editBox:SetWidth(310)
+editBox:SetMaxLetters(MAX_LEN)
+editScroll:SetScrollChild(editBox)
+editBg:SetScript("OnMouseDown", function() editBox:SetFocus() end)
+editBox:SetScript("OnEscapePressed", editBox.ClearFocus)
+editBox:SetScript("OnCursorChanged", function(self, ...)
+	if ScrollingEdit_OnCursorChanged then ScrollingEdit_OnCursorChanged(self, ...) end
+end)
+editBox:SetScript("OnUpdate", function(self, elapsed)
+	if ScrollingEdit_OnUpdate then ScrollingEdit_OnUpdate(self, elapsed, self:GetParent()) end
+end)
+
+local counter = UI:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+counter:SetPoint("TOPRIGHT", editBg, "BOTTOMRIGHT", -4, -8)
+
+local saveButton = CreateFrame("Button", nil, UI, "UIPanelButtonTemplate")
+saveButton:SetSize(90, 22)
+saveButton:SetPoint("TOPLEFT", editBg, "BOTTOMLEFT", 4, -4)
+saveButton:SetText("Save")
+
+local deleteButton = CreateFrame("Button", nil, UI, "UIPanelButtonTemplate")
+deleteButton:SetSize(90, 22)
+deleteButton:SetPoint("LEFT", saveButton, "RIGHT", 6, 0)
+deleteButton:SetText("Delete")
+
+local function MyNote()
+	local p = selected and GetPlayer(selected)
+	return p and p.notes[me]
+end
+local function MyText() local n = MyNote() return n and n.text or "" end
+local function MyRating() local n = MyNote() return n and n.rating or 0 end
+
+-- The editor holds something that is not saved yet
+local function Dirty()
+	return Clean(editBox:GetText()) ~= MyText() or editRating ~= MyRating()
+end
+
+local function LoadEditor()
+	editRating = MyRating()
+	if editBox:GetText() ~= MyText() then editBox:SetText(MyText()) end
+end
+
+UpdateButtons = function()
+	local n = MyNote()
+	saveButton:SetEnabled(selected ~= nil and Dirty())
+	deleteButton:SetEnabled(selected ~= nil and n ~= nil and IsLive(n))
+	for _, button in ipairs(ratingButtons) do
+		button:SetChecked(button.value == editRating)
+		button:SetEnabled(selected ~= nil)
+	end
+	counter:SetText(string.format("%d / %d", strlenutf8(editBox:GetText()), MAX_LEN))
+end
+editBox:SetScript("OnTextChanged", function(self)
+	if ScrollingEdit_OnTextChanged then ScrollingEdit_OnTextChanged(self, self:GetParent()) end
+	UpdateButtons()
+end)
+
+saveButton:SetScript("OnClick", function()
+	if not selected then return end
+	local text = editBox:GetText()
+	editBox:ClearFocus()
+	SetMyNote(selected, text, editRating)
+	LoadEditor()
+	Refresh()
+end)
+deleteButton:SetScript("OnClick", function()
+	if not selected then return end
+	editBox:ClearFocus()
+	SetMyNote(selected, "", 0)
+	LoadEditor()
+	Refresh()
+end)
+
+local function ShowSelected(reloadEdit)
+	local enabled = selected ~= nil
+	header:SetText(enabled and Short(selected) or "|cff808080Pick a player on the left|r")
+	editBox:EnableMouse(enabled)
+	if not enabled then editBox:ClearFocus() end
+	local lines = {}
+	for _, n in ipairs(LiveNotes(selected and GetPlayer(selected))) do
+		if n.author ~= me then
+			local line = string.format("%s|cffffd100%s|r |cff808080%s|r", RATING_ICON[n.rating] and RATING_ICON[n.rating] .. " " or "",
+				Short(n.author), date("%Y-%m-%d", n.t))
+			if n.text ~= "" then line = line .. "\n" .. n.text end
+			table.insert(lines, line)
+		end
+	end
+	readText:SetText(#lines > 0 and table.concat(lines, "\n\n") or "|cff808080No notes from anyone else.|r")
+	readChild:SetHeight(readText:GetStringHeight() + 4)
+	-- keep what you are writing; load the stored note when switching player
+	if reloadEdit or not Dirty() then LoadEditor() end
+	UpdateButtons()
+end
+
+local lastSelected
+Refresh = function()
+	if not UI:IsShown() or not db then return end
+	local filter = search:GetText():lower()
+	wipe(shown)
+	for _, p in pairs(db.players) do
+		local notes = LiveNotes(p)
+		if #notes > 0 and (filter == "" or p.name:lower():find(filter, 1, true)) then
+			table.insert(shown, { name = p.name, count = #notes, summary = RatingSummary(notes),
+				mine = p.notes[me] ~= nil and IsLive(p.notes[me]) })
+		end
+	end
+	table.sort(shown, function(a, b) return a.name < b.name end)
+	UpdateList()
+	local switched = selected ~= lastSelected
+	lastSelected = selected
+	ShowSelected(switched)
+	footer:SetText(IsInGuild() and "Shared with your guild.  * = you have a note" or "Not in a guild, notes stay on this computer.")
+end
+
+search:SetScript("OnTextChanged", function(self)
+	searchHint:SetShown(self:GetText() == "" and not self:HasFocus())
+	Refresh()
+end)
+search:SetScript("OnEditFocusGained", function() searchHint:Hide() end)
+search:SetScript("OnEditFocusLost", function(self) searchHint:SetShown(self:GetText() == "") end)
+search:SetScript("OnEscapePressed", search.ClearFocus)
+search:SetScript("OnEnterPressed", function(self)
+	local text = strtrim(self:GetText())
+	if #shown == 1 then
+		selected = shown[1].name
+	elseif text ~= "" and not text:find("%s") then
+		local full = FullName(text)
+		local p = GetPlayer(full)
+		selected = p and p.name or full
+		editBox:SetFocus()
+	end
+	self:ClearFocus()
+	Refresh()
+end)
+
+UI:SetScript("OnShow", function() Refresh() end)
+
+local function OpenFor(full)
+	if not db or not full then return end
+	local p = GetPlayer(full)
+	selected = p and p.name or full
+	search:SetText("")
+	UI:Show()
+	Refresh()
+	editBox:SetFocus()
+end
+
+function RatCatcherNotes_Toggle()
+	UI:SetShown(not UI:IsShown())
+end
+
+SLASH_RATCATCHERNOTES1 = "/rcn"
+SLASH_RATCATCHERNOTES2 = "/ratnotes"
+SlashCmdList.RATCATCHERNOTES = function(msg)
+	msg = strtrim(msg or "")
+	if msg == "" then
+		RatCatcherNotes_Toggle()
+	elseif msg:lower() == "target" then
+		if UnitIsPlayer("target") then
+			OpenFor(FullName(UnitFullName("target")))
+		else
+			print("|cffff8000RatCatcher Notes:|r target a player first.")
+		end
+	else
+		OpenFor(FullName(msg))
+	end
+end
+
+-- "Player note" in the right-click menu of players (unit frames, chat names, guild roster)
+local function AddMenuEntry(_, root, context)
+	if not context or not db then return end
+	local name, realm = NotSecret(context.name), NotSecret(context.server)
+	local unit = NotSecret(context.unit)
+	if unit then
+		if not NotSecret(UnitIsPlayer(unit)) then return end
+		if type(name) ~= "string" then name, realm = UnitFullName(unit) end
+	end
+	if type(name) ~= "string" then return end
+	local full = FullName(name, type(realm) == "string" and realm or nil)
+	if not full then return end
+	root:CreateDivider()
+	root:CreateButton("RatCatcher note", function() OpenFor(full) end)
+end
+
+if Menu and Menu.ModifyMenu then
+	for _, tag in ipairs({
+		"MENU_UNIT_PLAYER", "MENU_UNIT_TARGET", "MENU_UNIT_FOCUS", "MENU_UNIT_PARTY", "MENU_UNIT_RAID_PLAYER",
+		"MENU_UNIT_FRIEND", "MENU_UNIT_GUILD", "MENU_UNIT_COMMUNITIES_GUILD_MEMBER", "MENU_UNIT_CHAT_ROSTER",
+	}) do
+		Menu.ModifyMenu(tag, AddMenuEntry)
+	end
+end
+
+-- ** Events **
+
+-- "Last time we were in sync": only moves on when no sync data has come in for a while,
+-- so logging out in the middle of a big first sync asks for it all again next time.
+local queriedAt
+local function MarkOnline()
+	if queriedAt and GetTime() - queriedAt > 40 and GetTime() - lastIncomingData > 30 then
+		db.lastOnline = Now()
+	end
+end
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("PLAYER_LOGIN")
+events:SetScript("OnEvent", function(self, event, ...)
+	if event == "PLAYER_LOGIN" then
+		RatCatcherNotesDB = RatCatcherNotesDB or {}
+		db = RatCatcherNotesDB
+		db.players = db.players or {}
+		myRealm = GetNormalizedRealmName() or (GetRealmName() or ""):gsub("[%s%-]", "")
+		me = UnitName("player") .. "-" .. myRealm
+		if db.point then
+			UI:ClearAllPoints()
+			UI:SetPoint(db.point[1], UIParent, db.point[2], db.point[3], db.point[4])
+		end
+		Prune()
+
+		C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
+		self:RegisterEvent("CHAT_MSG_ADDON")
+		self:RegisterEvent("PLAYER_LOGOUT")
+
+		local lastPeerBefore = db.lastPeer or 0
+		C_Timer.After(10, function()
+			if not IsInGuild() then return end
+			queriedAt = GetTime()
+			Send("Q^" .. math.max(0, (db.lastOnline or 0) - 300))
+			-- what came in while nobody else with the addon was online has not reached anyone yet
+			Offer(lastPeerBefore - 300, 15)
+		end)
+		C_Timer.NewTicker(60, MarkOnline)
+
+		if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall then
+			TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, OnUnitTooltip)
+		else
+			GameTooltip:HookScript("OnTooltipSetUnit", OnUnitTooltip)
+		end
+		GameTooltip:HookScript("OnTooltipCleared", function() marked = false end)
+	elseif event == "CHAT_MSG_ADDON" then
+		local prefix, text, channel, sender = ...
+		if prefix == PREFIX and channel == "GUILD" then OnAddonMessage(text, sender) end
+	elseif event == "PLAYER_LOGOUT" then
+		MarkOnline()
+	end
+end)
