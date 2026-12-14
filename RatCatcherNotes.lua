@@ -18,15 +18,42 @@ local function NotSecret(value)
 	return value
 end
 
-local function IsMe(sender)
-	return sender == me or Ambiguate(sender, "none") == UnitName("player")
+-- ** Names **
+-- WoW Forever characters have a first name and a surname: "Alex Andersson". There UnitName gives
+-- the surname as its second value (where other clients give the realm), chat and addon-message
+-- senders read "Alex Andersson", and realms play no part. Elsewhere a character is "Name-Realm".
+
+local SEP = " "
+local surnames = false		-- this client uses "First Surname" names, found out at login
+
+local function DetectSurnames()
+	local c = Constants and Constants.CharacterNameSeparatorConsts
+	if c and type(c.CHARACTERNAME_SURNAME_SEPARATOR) == "string" and c.CHARACTERNAME_SURNAME_SEPARATOR ~= "" then
+		SEP = c.CHARACTERNAME_SURNAME_SEPARATOR
+	end
+	-- other clients never put a space in a name, nor give a realm for the player
+	for _, fn in ipairs({ UnitNameUnmodified or false, UnitName }) do
+		if fn then
+			local name, second = fn("player")
+			name, second = NotSecret(name), NotSecret(second)
+			if type(second) == "string" and second ~= "" then return true end
+			if type(name) == "string" and name:find(SEP, 1, true) then return true end
+		end
+	end
+	return false
 end
 
--- ** Names **
-
--- "Name-Realm", with the realm written as the game normalizes it (no spaces or hyphens).
-local function FullName(name, realm)
-	if type(name) ~= "string" or name == "" then return nil end
+-- The name a character is stored and synced under: "Alex Andersson" on Forever, "Name-Realm"
+-- elsewhere (realm without spaces or hyphens). Takes typed names, chat senders and unit names.
+local function Canon(name, realm)
+	if type(name) ~= "string" then return nil end
+	name = strtrim(name)
+	if surnames then
+		name = strtrim(name:match("^([^%-]*)"))				-- a "-Realm" adds nothing here
+		name = name:gsub("%s+", SEP):gsub("(%S)(%S*)", function(a, b) return a:upper() .. b end)
+		return name ~= "" and name or nil
+	end
+	if name == "" then return nil end
 	if not realm or realm == "" then
 		local n, r = strsplit("-", name, 2)
 		name, realm = n, r
@@ -37,12 +64,32 @@ local function FullName(name, realm)
 	return name .. "-" .. realm
 end
 
+-- A unit's character name in Canon's form, or nil while unknown or secret.
+local function UnitCharacter(unit)
+	local full = GetUnitName and NotSecret(GetUnitName(unit, true))
+	local name, second = UnitName(unit)
+	name, second = NotSecret(name), NotSecret(second)
+	if type(full) ~= "string" or full == "" then full = name end
+	if type(full) ~= "string" or full == "" or full == UNKNOWNOBJECT then return nil end
+	second = type(second) == "string" and second ~= "" and second or nil
+	if surnames then
+		if not full:find(SEP, 1, true) and second then full = full .. SEP .. second end
+		return Canon(full)
+	end
+	return Canon(full, not full:find("-", 1, true) and second or nil)
+end
+
 local function Key(full) return full:lower() end
 
-local function Short(full) return Ambiguate(full, "none") end
+local function Short(full) return surnames and full or Ambiguate(full, "none") end
+
+local function IsMe(sender)
+	local name = Canon(Ambiguate(sender, "none"))
+	return name ~= nil and Key(name) == Key(me)
+end
 
 -- ** Data **
--- db.players[key] = { name = "Name-Realm", notes = { [author] = { text, rating, t, got } } }
+-- db.players[key] = { name = Canon name, notes = { [author Canon name] = { text, rating, t, got } } }
 -- rating is 1 (positive), -1 (negative) or 0/nil (neutral).
 -- t is when the author wrote it (server time), got is when it reached this client.
 -- A deleted note is kept with text "" and a neutral rating until it is old, so the deletion reaches everyone.
@@ -215,8 +262,8 @@ local function HandleRecord(data)
 	t, rating = tonumber(t), tonumber(rating)
 	if not t or not rating then return end
 	rating = math.max(-1, math.min(1, rating))
-	target = FullName(target)
-	if not target or not author:find("-", 1, true) then return end
+	target, author = Canon(target), Canon(author)
+	if not target or not author then return end
 	text = Clean(Unescape(text))
 	local rid = RecordId(target, author)
 	if pending[rid] and t >= pending[rid] then pending[rid] = nil end
@@ -297,10 +344,9 @@ local function OnUnitTooltip(tooltip)
 	local _, unit = tooltip:GetUnit()
 	unit = NotSecret(unit)
 	if type(unit) ~= "string" or not NotSecret(UnitIsPlayer(unit)) then return end
-	local name, realm = UnitFullName(unit)
-	name, realm = NotSecret(name), NotSecret(realm)
-	if type(name) ~= "string" then return end
-	local notes = LiveNotes(GetPlayer(FullName(name, type(realm) == "string" and realm or nil)))
+	local full = UnitCharacter(unit)
+	if not full then return end
+	local notes = LiveNotes(GetPlayer(full))
 	if #notes == 0 then return end
 	marked = true
 	local summary = RatingSummary(notes)
@@ -312,7 +358,7 @@ local function OnUnitTooltip(tooltip)
 			Short(n.author), FirstLine(n.text, 80)), 0.9, 0.9, 0.9, true)
 	end
 	if #notes > TOOLTIP_NOTES then
-		tooltip:AddLine(string.format("+%d more, /rcn %s", #notes - TOOLTIP_NOTES, name), 0.6, 0.6, 0.6)
+		tooltip:AddLine(string.format("+%d more, /rcn %s", #notes - TOOLTIP_NOTES, Short(full)), 0.6, 0.6, 0.6)
 	end
 	tooltip:Show()
 end
@@ -602,9 +648,14 @@ search:SetScript("OnEnterPressed", function(self)
 	local text = strtrim(self:GetText())
 	if #shown == 1 then
 		selected = shown[1].name
-	elseif text ~= "" and not text:find("%s") then
-		local full = FullName(text)
-		local p = GetPlayer(full)
+	elseif text ~= "" then
+		if surnames and not text:find("%s") then
+			-- a first name alone can belong to several characters
+			print("|cffff8000RatCatcher Notes:|r write both first name and surname, e.g. Alex Andersson.")
+			return
+		end
+		local full = Canon(text)
+		local p = full and GetPlayer(full)
 		selected = p and p.name or full
 		editBox:SetFocus()
 	end
@@ -635,13 +686,16 @@ SlashCmdList.RATCATCHERNOTES = function(msg)
 	if msg == "" then
 		RatCatcherNotes_Toggle()
 	elseif msg:lower() == "target" then
-		if UnitIsPlayer("target") then
-			OpenFor(FullName(UnitFullName("target")))
+		local full = UnitIsPlayer("target") and UnitCharacter("target")
+		if full then
+			OpenFor(full)
 		else
 			print("|cffff8000RatCatcher Notes:|r target a player first.")
 		end
+	elseif surnames and not msg:find("%s") then
+		print("|cffff8000RatCatcher Notes:|r write both first name and surname, e.g. /rcn Alex Andersson.")
 	else
-		OpenFor(FullName(msg))
+		OpenFor(Canon(msg))
 	end
 end
 
@@ -650,13 +704,16 @@ local function AddMenuEntry(_, root, context)
 	if not context or not db then return end
 	local name, realm = NotSecret(context.name), NotSecret(context.server)
 	local unit = NotSecret(context.unit)
+	local full
 	if unit then
 		if not NotSecret(UnitIsPlayer(unit)) then return end
-		if type(name) ~= "string" then name, realm = UnitFullName(unit) end
+		full = UnitCharacter(unit)
 	end
-	if type(name) ~= "string" then return end
-	local full = FullName(name, type(realm) == "string" and realm or nil)
-	if not full then return end
+	if not full and type(name) == "string" then
+		full = Canon(name, not surnames and type(realm) == "string" and realm or nil)
+	end
+	-- on Forever a first name alone (no surname) cannot say which character it is
+	if not full or (surnames and not full:find(SEP, 1, true)) then return end
 	root:CreateDivider()
 	root:CreateButton("RatCatcher note", function() OpenFor(full) end)
 end
@@ -681,6 +738,30 @@ local function MarkOnline()
 	end
 end
 
+-- Version 1.0.0 stored every name as "Name-Realm". On Forever that turned "Alex Andersson" into
+-- "Alex-Andersson", and you as author into "Alex-Realm". Move those over to "Alex Andersson".
+local function MigrateNames(oldMe)
+	if (db.version or 1) >= 2 then return end
+	db.version = 2
+	if not surnames then return end
+	local function Fix(name)
+		if Key(name) == Key(oldMe) then return me end
+		local first, second = name:match("^(.-)%-(.+)$")
+		if first and second:lower() ~= myRealm:lower() then return Canon(first .. SEP .. second) end
+		return Canon(first or name)
+	end
+	local old = db.players
+	db.players = {}
+	for _, p in pairs(old) do
+		local target = GetPlayer(Fix(p.name), true)
+		for author, n in pairs(target and p.notes or {}) do
+			author = Fix(author)
+			local have = author and target.notes[author]
+			if author and (not have or have.t < n.t) then target.notes[author] = n end
+		end
+	end
+end
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function(self, event, ...)
@@ -689,11 +770,13 @@ events:SetScript("OnEvent", function(self, event, ...)
 		db = RatCatcherNotesDB
 		db.players = db.players or {}
 		myRealm = GetNormalizedRealmName() or (GetRealmName() or ""):gsub("[%s%-]", "")
-		me = UnitName("player") .. "-" .. myRealm
+		surnames = DetectSurnames()
+		me = UnitCharacter("player") or Canon(UnitName("player"))
 		if db.point then
 			UI:ClearAllPoints()
 			UI:SetPoint(db.point[1], UIParent, db.point[2], db.point[3], db.point[4])
 		end
+		MigrateNames(UnitName("player") .. "-" .. myRealm)
 		Prune()
 
 		C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)

@@ -2,7 +2,7 @@
 ## Title: RatCatcher Notes
 ## Notes: Notes about players, written per author and shared with your guild
 ## Author: Per
-## Version: 1.0.0
+## Version: 1.0.1
 ## IconTexture: Interface\Icons\inv_misc_note_01
 ## SavedVariables: RatCatcherNotesDB
 ## AddonCompartmentFunc: RatCatcherNotes_Toggle

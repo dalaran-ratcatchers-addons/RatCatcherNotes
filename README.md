@@ -23,12 +23,14 @@ Copy the `RatCatcherNotes` folder into `World of Warcraft\_<version>_\Interface\
 | --- | --- |
 | `/rcn` | Open or close the notes window (also in the addon compartment on the minimap) |
 | `/rcn target` | Open the note for your current target |
-| `/rcn Name` or `/rcn Name-Realm` | Open the note for that player |
+| `/rcn Alex Andersson` | Open the note for that player (on other clients: `/rcn Name` or `/rcn Name-Realm`) |
 
 To start a note on someone new, type their name in the search box and press Enter.
 
 ## Good to know
 
+- On WoW Forever, characters have a first name and a surname, and a note belongs to the whole name ("Alex Andersson"). Two characters called Alex are kept apart. When you type a name, write both parts. On other clients a note belongs to "Name-Realm".
+- Each character is its own entry, both as the player you rate and as the author. Alts are not linked.
 - Notes can be up to 1000 characters.
 - Notes are only shared with guild members who also have RatCatcher Notes installed.
 - A synced note shows who wrote it, but the addon cannot prove that person sent it. Sync is meant for a guild that trusts its members.
