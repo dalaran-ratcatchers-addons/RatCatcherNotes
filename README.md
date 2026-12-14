@@ -1,5 +1,7 @@
 # RatCatcher Notes
 
+<img src="images/ratcatchernotes-curseforge.png" alt="RatCatcher Notes" width="200">
+
 A World of Warcraft addon for notes and positive or negative ratings on players. Notes are shared with your guild and appear when you hover over a player.
 
 ## Features

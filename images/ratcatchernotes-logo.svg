@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1254 1254" width="100%" height="100%">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="60%">
+      <stop offset="0" stop-color="#25365e"/>
+      <stop offset="0.6" stop-color="#141f3d"/>
+      <stop offset="1" stop-color="#0a1024"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff0a8"/>
+      <stop offset="0.25" stop-color="#e6b23c"/>
+      <stop offset="0.5" stop-color="#9c6a17"/>
+      <stop offset="0.75" stop-color="#f2c650"/>
+      <stop offset="1" stop-color="#8a5a12"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff6c4"/>
+      <stop offset="0.45" stop-color="#f7cb4d"/>
+      <stop offset="1" stop-color="#b47a1c"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fbedc4"/>
+      <stop offset="0.6" stop-color="#ecd29a"/>
+      <stop offset="1" stop-color="#c9a466"/>
+    </linearGradient>
+    <radialGradient id="fur" cx="45%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#b9b9c4"/>
+      <stop offset="1" stop-color="#5c5c6a"/>
+    </radialGradient>
+    <linearGradient id="feather" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fbf8f0"/>
+      <stop offset="1" stop-color="#bfb7a6"/>
+    </linearGradient>
+    <radialGradient id="green" cx="40%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#7cf07c"/>
+      <stop offset="1" stop-color="#127a22"/>
+    </radialGradient>
+    <radialGradient id="red" cx="40%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#ff7a6a"/>
+      <stop offset="1" stop-color="#93140f"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#ffd76a" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#ffd76a" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000" flood-opacity="0.6"/>
+    </filter>
+  </defs>
+
+  <!-- frame -->
+  <circle cx="627" cy="627" r="600" fill="url(#bg)"/>
+  <circle cx="627" cy="530" r="380" fill="url(#glow)"/>
+  <g fill="#ffe9a0" opacity="0.55">
+    <circle cx="250" cy="380" r="4"/><circle cx="1010" cy="420" r="5"/><circle cx="330" cy="230" r="3"/>
+    <circle cx="940" cy="250" r="3"/><circle cx="200" cy="600" r="3"/><circle cx="1060" cy="640" r="4"/>
+  </g>
+  <circle cx="627" cy="627" r="590" fill="none" stroke="url(#ring)" stroke-width="44"/>
+  <circle cx="627" cy="627" r="562" fill="none" stroke="#3a2508" stroke-width="5" opacity="0.7"/>
+  <circle cx="627" cy="627" r="614" fill="none" stroke="#3a2508" stroke-width="5" opacity="0.7"/>
+
+  <!-- the note, with a rat peeking over it -->
+  <g filter="url(#shadow)" transform="rotate(-6 627 560)">
+    <!-- ears and head behind the paper -->
+    <circle cx="540" cy="205" r="58" fill="url(#fur)" stroke="#2c2c36" stroke-width="6"/>
+    <circle cx="540" cy="208" r="34" fill="#e9a2b2"/>
+    <circle cx="714" cy="205" r="58" fill="url(#fur)" stroke="#2c2c36" stroke-width="6"/>
+    <circle cx="714" cy="208" r="34" fill="#e9a2b2"/>
+    <ellipse cx="627" cy="275" rx="105" ry="88" fill="url(#fur)" stroke="#2c2c36" stroke-width="6"/>
+    <ellipse cx="627" cy="305" rx="50" ry="30" fill="#c9c9d3"/>
+    <ellipse cx="627" cy="290" rx="16" ry="11" fill="#e8839b" stroke="#2c2c36" stroke-width="3"/>
+    <circle cx="587" cy="255" r="15" fill="#111"/><circle cx="592" cy="250" r="5" fill="#fff"/>
+    <circle cx="667" cy="255" r="15" fill="#111"/><circle cx="672" cy="250" r="5" fill="#fff"/>
+    <g stroke="#2c2c36" stroke-width="3" stroke-linecap="round" fill="none">
+      <path d="M592 302 Q540 290 490 296"/><path d="M592 310 Q540 312 494 326"/>
+      <path d="M662 302 Q714 290 764 296"/><path d="M662 310 Q714 312 760 326"/>
+    </g>
+
+    <!-- paper -->
+    <rect x="407" y="330" width="440" height="450" rx="20" fill="url(#paper)" stroke="#7a5622" stroke-width="7"/>
+    <g stroke="#6b4a1e" stroke-width="10" stroke-linecap="round" opacity="0.75">
+      <path d="M460 420 H790" stroke-dasharray="70 18 40 18 90 18 50 1000"/>
+      <path d="M460 478 H790" stroke-dasharray="40 18 100 18 60 18 70 1000"/>
+      <path d="M460 536 H790" stroke-dasharray="90 18 50 18 80 18 40 1000"/>
+      <path d="M560 594 H790" stroke-dasharray="60 18 70 18 60 1000"/>
+      <path d="M560 652 H790" stroke-dasharray="100 18 50 1000"/>
+    </g>
+
+    <!-- paws on the edge -->
+    <ellipse cx="555" cy="336" rx="30" ry="20" fill="url(#fur)" stroke="#2c2c36" stroke-width="5"/>
+    <ellipse cx="699" cy="336" rx="30" ry="20" fill="url(#fur)" stroke="#2c2c36" stroke-width="5"/>
+  </g>
+
+  <!-- rating badges -->
+  <g filter="url(#shadow)">
+    <circle cx="430" cy="640" r="66" fill="url(#green)" stroke="url(#ring)" stroke-width="12"/>
+    <path d="M396 642 L422 670 L468 612" fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="505" cy="775" r="66" fill="url(#red)" stroke="url(#ring)" stroke-width="12"/>
+    <path d="M478 748 L532 802 M532 748 L478 802" stroke="#fff" stroke-width="18" stroke-linecap="round"/>
+  </g>
+
+  <!-- quill -->
+  <g filter="url(#shadow)" transform="translate(800 780) rotate(26)">
+    <path d="M0 -90 C -70 -170 -78 -330 -18 -470 L 4 -470 Z" fill="url(#feather)" stroke="#6e6758" stroke-width="5"/>
+    <path d="M4 -90 C 60 -180 66 -330 14 -462 L 4 -470 Z" fill="url(#feather)" stroke="#6e6758" stroke-width="5"/>
+    <g stroke="#9c9483" stroke-width="3" fill="none">
+      <path d="M0 -150 L-40 -200"/><path d="M0 -210 L-50 -265"/><path d="M0 -270 L-48 -330"/><path d="M0 -330 L-38 -390"/>
+      <path d="M4 -160 L40 -210"/><path d="M4 -220 L46 -275"/><path d="M4 -280 L42 -340"/><path d="M4 -340 L30 -395"/>
+    </g>
+    <path d="M2 -40 V -470" stroke="#5a5244" stroke-width="6"/>
+    <path d="M2 0 L-14 -60 L18 -60 Z" fill="url(#gold)" stroke="#5a3a0a" stroke-width="4"/>
+    <circle cx="2" cy="0" r="8" fill="#2a1a08"/>
+  </g>
+
+  <!-- title -->
+  <g filter="url(#shadow)" font-family="Georgia, 'Palatino Linotype', serif" font-weight="bold" text-anchor="middle">
+    <text x="627" y="960" font-size="150" textLength="860" lengthAdjust="spacingAndGlyphs"
+      fill="url(#gold)" stroke="#3a2306" stroke-width="9" paint-order="stroke">RatCatcher</text>
+    <text x="642" y="1060" font-size="92" letter-spacing="30"
+      fill="url(#gold)" stroke="#3a2306" stroke-width="7" paint-order="stroke">NOTES</text>
+  </g>
+
+  <!-- ornament -->
+  <g>
+    <path d="M330 1098 Q480 1086 600 1098" fill="none" stroke="url(#gold)" stroke-width="8" stroke-linecap="round"/>
+    <path d="M924 1098 Q774 1086 654 1098" fill="none" stroke="url(#gold)" stroke-width="8" stroke-linecap="round"/>
+    <path d="M627 1066 L655 1098 L627 1130 L599 1098 Z" fill="url(#gold)" stroke="#3a2306" stroke-width="4"/>
+    <path d="M627 1080 L641 1098 L627 1116 L613 1098 Z" fill="#3fa8ff"/>
+  </g>
+</svg>
