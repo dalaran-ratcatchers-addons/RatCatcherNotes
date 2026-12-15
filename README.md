@@ -10,6 +10,7 @@ A World of Warcraft addon for notes and positive, neutral or negative ratings on
 - **Positive, neutral or negative rating.** Mark a player as Positive (green check), Neutral or Negative (red cross), with or without a written note. Neutral is the default.
 - **See it on hover.** A player's tooltip shows how many notes they have, the count of positive and negative ratings, and the latest notes with their authors.
 - **Guild sync.** Notes and ratings are shared automatically with guild members who have the addon. When you log in, you get everything that changed while you were away. Deletions are shared too.
+- **Looking for Group.** Listings in the group browser get a check or cross when the leader or a member has ratings, and hovering a listing shows their notes beside the tooltip.
 - **Right-click menu.** Right-click a player on unit frames, in chat or in the guild roster and choose "RatCatcher note".
 - **Search.** Browse every player with notes and filter by name.
 

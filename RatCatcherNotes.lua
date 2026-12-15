@@ -1,6 +1,8 @@
 -- RatCatcher Notes: notes about players. Every note belongs to the character who wrote it,
 -- so several people can have their own note on the same player. Notes are shared with the guild.
 
+local _, ns = ...
+
 local PREFIX = "RatCatchNotes"
 local MAX_LEN = 1000			-- characters in one note
 local CHUNK = 220				-- payload bytes per addon message (limit is 255 with the header)
@@ -692,6 +694,8 @@ SlashCmdList.RATCATCHERNOTES = function(msg)
 		else
 			print("|cffff8000RatCatcher Notes:|r target a player first.")
 		end
+	elseif msg:lower() == "lfg" then
+		if ns.DebugLFG then ns.DebugLFG() end
 	elseif surnames and not msg:find("%s") then
 		print("|cffff8000RatCatcher Notes:|r write both first name and surname, e.g. /rcn Alex Andersson.")
 	else
@@ -806,3 +810,20 @@ events:SetScript("OnEvent", function(self, event, ...)
 		MarkOnline()
 	end
 end)
+
+-- ** For the other files of the addon **
+
+-- The canonical name and the live notes on a player named the way the game names them
+-- (a sender, a leader name), or nil before login or when the name is unreadable.
+function ns.NotesFor(name)
+	if not db then return nil end
+	local full = Canon(NotSecret(name))
+	if not full then return nil end
+	return full, LiveNotes(GetPlayer(full))
+end
+
+ns.NotSecret = NotSecret
+ns.Short = Short
+ns.RatingSummary = RatingSummary
+ns.RATING_ICON = RATING_ICON
+ns.FirstLine = FirstLine
