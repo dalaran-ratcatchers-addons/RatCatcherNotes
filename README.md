@@ -13,6 +13,7 @@ A World of Warcraft addon for notes and positive, neutral or negative ratings on
 - **Looking for Group.** Listings in the group browser get a check or cross when the leader or a member has ratings, and hovering a listing shows their notes beside the tooltip.
 - **Right-click menu.** Right-click a player on unit frames, in chat or in the guild roster and choose "RatCatcher note".
 - **Search.** Browse every player with notes and filter by name.
+- **Minimap button.** Click it to open the notes window, drag it to move it around the minimap.
 
 ## Installation
 
@@ -22,7 +23,8 @@ Copy the `RatCatcherNotes` folder into `World of Warcraft\_<version>_\Interface\
 
 | Command | What it does |
 | --- | --- |
-| `/rcn` | Open or close the notes window (also in the addon compartment on the minimap) |
+| `/rcn` | Open or close the notes window (also the minimap button and the addon compartment) |
+| `/rcn minimap` | Hide or show the minimap button |
 | `/rcn target` | Open the note for your current target |
 | `/rcn Alex Andersson` | Open the note for that player (on other clients: `/rcn Name` or `/rcn Name-Realm`) |
 

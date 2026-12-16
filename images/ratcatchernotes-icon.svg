@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="100%" height="100%">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="40%" r="70%">
+      <stop offset="0" stop-color="#2b4070"/>
+      <stop offset="1" stop-color="#0c1430"/>
+    </radialGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fdf0c8"/>
+      <stop offset="1" stop-color="#d2ad6c"/>
+    </linearGradient>
+    <radialGradient id="fur" cx="45%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#c4c4ce"/>
+      <stop offset="1" stop-color="#62626f"/>
+    </radialGradient>
+    <radialGradient id="green" cx="40%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#7cf07c"/>
+      <stop offset="1" stop-color="#127a22"/>
+    </radialGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#bg)"/>
+  <g transform="rotate(-6 128 140)">
+    <circle cx="88" cy="56" r="26" fill="url(#fur)" stroke="#22222a" stroke-width="5"/>
+    <circle cx="88" cy="57" r="14" fill="#e9a2b2"/>
+    <circle cx="168" cy="56" r="26" fill="url(#fur)" stroke="#22222a" stroke-width="5"/>
+    <circle cx="168" cy="57" r="14" fill="#e9a2b2"/>
+    <ellipse cx="128" cy="88" rx="48" ry="40" fill="url(#fur)" stroke="#22222a" stroke-width="5"/>
+    <circle cx="110" cy="80" r="8" fill="#111"/><circle cx="113" cy="77" r="3" fill="#fff"/>
+    <circle cx="146" cy="80" r="8" fill="#111"/><circle cx="149" cy="77" r="3" fill="#fff"/>
+    <ellipse cx="128" cy="98" rx="9" ry="7" fill="#e8839b" stroke="#22222a" stroke-width="2.5"/>
+    <rect x="52" y="112" width="152" height="128" rx="10" fill="url(#paper)" stroke="#6e4c1c" stroke-width="6"/>
+    <g stroke="#6b4a1e" stroke-width="9" stroke-linecap="round" opacity="0.8">
+      <path d="M72 146 H186" stroke-dasharray="36 12 50 1000"/>
+      <path d="M72 174 H186" stroke-dasharray="54 12 34 1000"/>
+      <path d="M112 202 H186" stroke-dasharray="30 12 32 1000"/>
+    </g>
+    <ellipse cx="98" cy="114" rx="15" ry="10" fill="url(#fur)" stroke="#22222a" stroke-width="4"/>
+    <ellipse cx="158" cy="114" rx="15" ry="10" fill="url(#fur)" stroke="#22222a" stroke-width="4"/>
+  </g>
+  <circle cx="72" cy="204" r="34" fill="url(#green)" stroke="#f2c650" stroke-width="6"/>
+  <path d="M55 205 L68 219 L91 191" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

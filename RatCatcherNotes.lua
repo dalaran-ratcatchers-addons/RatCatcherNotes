@@ -352,7 +352,7 @@ local function OnUnitTooltip(tooltip)
 	if #notes == 0 then return end
 	marked = true
 	local summary = RatingSummary(notes)
-	tooltip:AddLine(string.format("|TInterface\\Icons\\inv_misc_note_01:0|t RatCatcher Notes (%d)%s", #notes,
+	tooltip:AddLine(string.format("|TInterface\\AddOns\\RatCatcherNotes\\Icon.png:0|t RatCatcher Notes (%d)%s", #notes,
 		summary ~= "" and "   " .. summary or ""), 1, 0.5, 0)
 	for i = 1, math.min(#notes, TOOLTIP_NOTES) do
 		local n = notes[i]
@@ -694,6 +694,8 @@ SlashCmdList.RATCATCHERNOTES = function(msg)
 		else
 			print("|cffff8000RatCatcher Notes:|r target a player first.")
 		end
+	elseif msg:lower() == "minimap" then
+		if ns.ToggleMinimapButton then ns.ToggleMinimapButton() end
 	elseif msg:lower() == "lfg" then
 		if ns.DebugLFG then ns.DebugLFG() end
 	elseif surnames and not msg:find("%s") then
@@ -729,6 +731,72 @@ if Menu and Menu.ModifyMenu then
 	}) do
 		Menu.ModifyMenu(tag, AddMenuEntry)
 	end
+end
+
+-- ** Minimap button **
+-- Click opens the notes window; drag moves it around the minimap. /rcn minimap hides or shows it.
+
+local ICON = "Interface\\AddOns\\RatCatcherNotes\\Icon.png"
+
+local minimapButton = CreateFrame("Button", "RatCatcherNotesMinimapButton", Minimap)
+minimapButton:SetSize(31, 31)
+minimapButton:SetFrameStrata("MEDIUM")
+minimapButton:SetFrameLevel(8)
+minimapButton:RegisterForClicks("LeftButtonUp")
+minimapButton:RegisterForDrag("LeftButton")
+minimapButton:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+minimapButton:Hide()
+
+local minimapIcon = minimapButton:CreateTexture(nil, "ARTWORK")
+minimapIcon:SetSize(20, 20)
+minimapIcon:SetPoint("TOPLEFT", 7, -5)
+minimapIcon:SetTexture(ICON)
+minimapIcon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+local minimapBorder = minimapButton:CreateTexture(nil, "OVERLAY")
+minimapBorder:SetSize(53, 53)
+minimapBorder:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+minimapBorder:SetPoint("TOPLEFT")
+
+local function UpdateMinimapButton()
+	local angle = math.rad(db.minimap.angle or 225)
+	local radius = Minimap:GetWidth() / 2 + 10
+	minimapButton:ClearAllPoints()
+	minimapButton:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
+	minimapButton:SetShown(not db.minimap.hide)
+end
+
+local lastDrag = 0
+minimapButton:SetScript("OnDragStart", function(self)
+	self:SetScript("OnUpdate", function()
+		local mx, my = Minimap:GetCenter()
+		local scale = Minimap:GetEffectiveScale()
+		local px, py = GetCursorPosition()
+		db.minimap.angle = math.deg(math.atan2(py / scale - my, px / scale - mx)) % 360
+		UpdateMinimapButton()
+	end)
+end)
+minimapButton:SetScript("OnDragStop", function(self)
+	self:SetScript("OnUpdate", nil)
+	lastDrag = GetTime()
+end)
+minimapButton:SetScript("OnClick", function()
+	if GetTime() - lastDrag > 0.2 then RatCatcherNotes_Toggle() end
+end)
+minimapButton:SetScript("OnEnter", function(self)
+	GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+	GameTooltip:AddLine("RatCatcher Notes")
+	GameTooltip:AddDoubleLine("Click", "Open notes", 1, 0.82, 0, 1, 1, 1)
+	GameTooltip:AddDoubleLine("Drag", "Move button", 1, 0.82, 0, 1, 1, 1)
+	GameTooltip:AddDoubleLine("/rcn minimap", "Hide button", 1, 0.82, 0, 1, 1, 1)
+	GameTooltip:Show()
+end)
+minimapButton:SetScript("OnLeave", GameTooltip_Hide)
+
+function ns.ToggleMinimapButton()
+	db.minimap.hide = not db.minimap.hide
+	UpdateMinimapButton()
+	print("|cffff8000RatCatcher Notes:|r minimap button " .. (db.minimap.hide and "hidden, /rcn minimap brings it back." or "shown."))
 end
 
 -- ** Events **
@@ -782,6 +850,8 @@ events:SetScript("OnEvent", function(self, event, ...)
 		end
 		MigrateNames(UnitName("player") .. "-" .. myRealm)
 		Prune()
+		db.minimap = db.minimap or {}
+		UpdateMinimapButton()
 
 		C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
 		self:RegisterEvent("CHAT_MSG_ADDON")

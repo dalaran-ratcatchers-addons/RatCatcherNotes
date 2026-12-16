@@ -70,7 +70,7 @@ local function ShowNotes(entry)
 	tip:SetOwner(owner, "ANCHOR_NONE")
 	tip:ClearAllPoints()
 	tip:SetPoint("TOPLEFT", owner, "TOPRIGHT", 4, 0)
-	tip:AddLine("|TInterface\\Icons\\inv_misc_note_01:0|t RatCatcher Notes", 1, 0.5, 0)
+	tip:AddLine("|TInterface\\AddOns\\RatCatcherNotes\\Icon.png:0|t RatCatcher Notes", 1, 0.5, 0)
 	for _, person in ipairs(people) do
 		local summary = ns.RatingSummary(person.notes)
 		tip:AddLine(" ")
@@ -101,7 +101,7 @@ local function Mark(entry, elementData)
 		for _, n in ipairs(person.notes) do table.insert(all, n) end
 	end
 	local summary = ns.RatingSummary(all)
-	if #people > 0 and summary == "" then summary = "|TInterface\\Icons\\inv_misc_note_01:0|t" end
+	if #people > 0 and summary == "" then summary = "|TInterface\\AddOns\\RatCatcherNotes\\Icon.png:0|t" end
 	mark:SetText(summary)
 	mark:ClearAllPoints()
 	-- right after the listing's name when it has one, else in the top right corner
