@@ -13,6 +13,7 @@ A World of Warcraft addon for notes and positive, neutral or negative ratings on
 - **Looking for Group.** Listings in the group browser get a check or cross when the leader or a member has ratings, and hovering a listing shows their notes beside the tooltip.
 - **Right-click menu.** Right-click a player on unit frames, in chat or in the guild roster and choose "RatCatcher note".
 - **Search.** Browse every player with notes and filter by name.
+- **Ignore = negative rating.** When you put someone on your ignore list, they get a negative rating from you and your note on them starts with "Ignored on <date>." Any note you already had is kept below that line. People who were on your ignore list before you installed the addon are left alone.
 - **Minimap button.** Click it to open the notes window, drag it to move it around the minimap.
 
 ## Installation

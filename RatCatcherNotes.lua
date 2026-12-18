@@ -354,13 +354,22 @@ local function OnUnitTooltip(tooltip)
 	local summary = RatingSummary(notes)
 	tooltip:AddLine(string.format("|TInterface\\AddOns\\RatCatcherNotes\\Icon.png:0|t RatCatcher Notes (%d)%s", #notes,
 		summary ~= "" and "   " .. summary or ""), 1, 0.5, 0)
-	for i = 1, math.min(#notes, TOOLTIP_NOTES) do
+	local shown = 0
+	local nonblank = 0
+	for i = 1, #notes do
 		local n = notes[i]
-		tooltip:AddLine(string.format("%s|cffffd100%s:|r %s", RATING_ICON[n.rating] and RATING_ICON[n.rating] .. " " or "",
-			Short(n.author), FirstLine(n.text, 80)), 0.9, 0.9, 0.9, true)
+		local text = FirstLine(n.text, 80)
+		if text and text:match("%S") then
+			nonblank = nonblank + 1
+			if shown < TOOLTIP_NOTES then
+				tooltip:AddLine(string.format("%s|cffffd100%s:|r %s", RATING_ICON[n.rating] and RATING_ICON[n.rating] .. " " or "", Short(n.author), text), 0.9, 0.9, 0.9, true)
+				shown = shown + 1
+			end
+		end
 	end
-	if #notes > TOOLTIP_NOTES then
-		tooltip:AddLine(string.format("+%d more, /rcn %s", #notes - TOOLTIP_NOTES, Short(full)), 0.6, 0.6, 0.6)
+	if nonblank > shown then
+		tooltip:AddLine(string.format("+%d more, /rcn %s",
+			nonblank - shown, Short(full)), 0.6, 0.6, 0.6)
 	end
 	tooltip:Show()
 end
@@ -799,6 +808,65 @@ function ns.ToggleMinimapButton()
 	print("|cffff8000RatCatcher Notes:|r minimap button " .. (db.minimap.hide and "hidden, /rcn minimap brings it back." or "shown."))
 end
 
+-- ** Ignore **
+-- Putting someone on your ignore list (/ignore, the right-click menu, the social window) gives
+-- them a negative rating from you and a line in your note saying you ignored them.
+-- db.ignored[me] holds who has been handled already, so each ignore is noted once; the first
+-- time on a character, the people already on its ignore list are taken in without notes.
+
+local IGNORE_LINE = "Ignored on %s."
+local ignoreReady = false
+
+local function IgnoreList()
+	local list = {}
+	local count = C_FriendList and C_FriendList.GetNumIgnores and C_FriendList.GetNumIgnores()
+		or GetNumIgnores and GetNumIgnores() or 0
+	for i = 1, count do
+		local name = C_FriendList and C_FriendList.GetIgnoreName and C_FriendList.GetIgnoreName(i)
+			or GetIgnoreName and GetIgnoreName(i)
+		local full = Canon(NotSecret(name))
+		-- on Forever a first name alone cannot say which character it is
+		if full and full ~= UNKNOWNOBJECT and not (surnames and not full:find(SEP, 1, true)) then
+			list[Key(full)] = full
+		end
+	end
+	return list
+end
+
+local function NoteIgnored(full)
+	local p = GetPlayer(full)
+	local old = p and p.notes[me]
+	local text = old and old.text or ""
+	local line = string.format(IGNORE_LINE, date("%Y-%m-%d"))
+	if not text:find("Ignored on %d+%-%d+%-%d+%.") then
+		text = text ~= "" and (line .. "\n" .. text) or line
+	end
+	SetMyNote(full, text, -1)
+	print(string.format("|cffff8000RatCatcher Notes:|r %s gets a negative rating from you for being ignored.", Short(full)))
+end
+
+local function CheckIgnores()
+	if not ignoreReady or not me then return end
+	db.ignored = db.ignored or {}
+	local handled = db.ignored[me]
+	local list = IgnoreList()
+	if not handled then
+		-- first time on this character: what is on the list already is not news
+		db.ignored[me] = list
+		return
+	end
+	for key, full in pairs(list) do
+		if not handled[key] then
+			handled[key] = full
+			NoteIgnored(full)
+		end
+	end
+	-- taken off the list: forget it, so ignoring them again is noted again
+	for key in pairs(handled) do
+		if not list[key] then handled[key] = nil end
+	end
+end
+
 -- ** Events **
 
 -- "Last time we were in sync": only moves on when no sync data has come in for a while,
@@ -856,6 +924,12 @@ events:SetScript("OnEvent", function(self, event, ...)
 		C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
 		self:RegisterEvent("CHAT_MSG_ADDON")
 		self:RegisterEvent("PLAYER_LOGOUT")
+		self:RegisterEvent("IGNORELIST_UPDATE")
+		-- the ignore list comes in during login; start comparing once it is there
+		C_Timer.After(10, function()
+			ignoreReady = true
+			CheckIgnores()
+		end)
 
 		local lastPeerBefore = db.lastPeer or 0
 		C_Timer.After(10, function()
@@ -876,6 +950,8 @@ events:SetScript("OnEvent", function(self, event, ...)
 	elseif event == "CHAT_MSG_ADDON" then
 		local prefix, text, channel, sender = ...
 		if prefix == PREFIX and channel == "GUILD" then OnAddonMessage(text, sender) end
+	elseif event == "IGNORELIST_UPDATE" then
+		C_Timer.After(0.5, CheckIgnores)
 	elseif event == "PLAYER_LOGOUT" then
 		MarkOnline()
 	end
