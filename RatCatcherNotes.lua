@@ -327,6 +327,161 @@ local function SetMyNote(target, text, rating)
 	if Refresh then Refresh() end
 end
 
+-- ** Level, race, class and guild **
+-- db.info[key] = { race, class, classFile, guild, level }. Anything not known is nil (a player can be added
+-- by hand without ever being seen); guild is "" for a player known to have no guild.
+-- Each client looks this up for itself, it is not part of the guild sync.
+
+local WHO_COOLDOWN = 5			-- the server ignores /who requests that come closer together
+local lookupKey, lookupText		-- what the window says about the latest lookup, and for whom
+
+local function Text(value)
+	value = NotSecret(value)
+	return type(value) == "string" and value ~= "" and value or nil
+end
+
+-- A level the game does not want to tell (a much higher enemy) is -1, an unloaded one 0.
+local function Level(value)
+	value = NotSecret(value)
+	return type(value) == "number" and value > 0 and value or nil
+end
+
+local function GetInfo(full) return full and db.info[Key(full)] or nil end
+
+-- Keeps what was known for every field that is nil here.
+local function Learn(full, race, class, classFile, guild, level)
+	if not (race or class or classFile or guild or level) then return end
+	local info = db.info[Key(full)] or {}
+	db.info[Key(full)] = info
+	info.race = race or info.race
+	info.class = class or info.class
+	info.classFile = classFile or info.classFile
+	info.guild = guild or info.guild
+	info.level = level or info.level
+end
+
+local function LearnUnit(unit, full)
+	local class, classFile = UnitClass(unit)
+	-- no guild name can also mean that it has not loaded, so that leaves the guild as it was
+	Learn(full, Text((UnitRace(unit))), Text(class), Text(classFile), Text((GetGuildInfo(unit))),
+		Level(UnitLevel(unit)))
+end
+
+local function FindUnit(full)
+	local function Is(unit)
+		if not NotSecret(UnitExists(unit)) or not NotSecret(UnitIsPlayer(unit)) then return false end
+		local name = UnitCharacter(unit)
+		return name ~= nil and Key(name) == Key(full)
+	end
+	for _, unit in ipairs({ "player", "target", "mouseover" }) do
+		if Is(unit) then return unit end
+	end
+	for _, group in ipairs({ { "party", 4 }, { "raid", 40 }, { "nameplate", 40 } }) do
+		for i = 1, group[2] do
+			if Is(group[1] .. i) then return group[1] .. i end
+		end
+	end
+end
+
+-- Our own guild's roster knows offline members too. Returns true if the player is in it.
+local function LearnFromRoster(full)
+	if not IsInGuild() then return false end
+	for i = 1, GetNumGuildMembers() or 0 do
+		local values = { GetGuildRosterInfo(i) }
+		local name = Canon(NotSecret(values[1]))
+		if name and Key(name) == Key(full) then
+			local race
+			local guid = Text(values[17])
+			if guid and GetPlayerInfoByGUID then race = select(3, GetPlayerInfoByGUID(guid)) end
+			Learn(full, Text(race), Text(values[5]), Text(values[11]), Text((GetGuildInfo("player"))),
+				Level(values[4]))
+			return true
+		end
+	end
+	return false
+end
+
+local whoFor, whoQuiet			-- who the running /who is about; whether FriendsFrame is kept out of it
+local lastWho = -WHO_COOLDOWN
+local whoFirstName = {}			-- [key] = true: search for the first name alone next time
+
+local function SetLookupText(full, text)
+	lookupKey, lookupText = Key(full), text
+	if Refresh then Refresh() end
+end
+
+local function FinishWho(text)
+	local full = whoFor
+	whoFor = nil
+	C_FriendList.SetWhoToUi(WhoFrame ~= nil and WhoFrame:IsShown())
+	if whoQuiet then
+		whoQuiet = false
+		-- not until this event has gone round, or the social window would still open on it
+		C_Timer.After(0, function() FriendsFrame:RegisterEvent("WHO_LIST_UPDATE") end)
+	end
+	SetLookupText(full, text)
+end
+
+local function OnWhoResult()
+	if not whoFor then return end
+	for i = 1, C_FriendList.GetNumWhoResults() or 0 do
+		local who = C_FriendList.GetWhoInfo(i)
+		local name = who and Canon(NotSecret(who.fullName))
+		if name and Key(name) == Key(whoFor) then
+			Learn(whoFor, Text(who.raceStr), Text(who.classStr), Text(who.filename), Text(who.fullGuildName) or "",
+				Level(who.level))
+			FinishWho("Updated")
+			return
+		end
+	end
+	-- offline, or this server does not match on the surname: try the first name on the next click
+	whoFirstName[Key(whoFor)] = not whoFirstName[Key(whoFor)]
+	FinishWho("Not found online")
+end
+
+-- Only works straight from a click or key press; the game blocks it otherwise.
+local function StartWho(full)
+	if not C_FriendList or not C_FriendList.SendWho or not C_FriendList.SetWhoToUi then return end
+	if whoFor or GetTime() - lastWho < WHO_COOLDOWN then
+		SetLookupText(full, "Click again in a few seconds")
+		return
+	end
+	lastWho = GetTime()
+	whoFor = full
+	-- the answer goes to the social window, which would open on it, instead of to chat
+	whoQuiet = FriendsFrame ~= nil and FriendsFrame:IsEventRegistered("WHO_LIST_UPDATE")
+	if whoQuiet then FriendsFrame:UnregisterEvent("WHO_LIST_UPDATE") end
+	C_FriendList.SetWhoToUi(true)
+	SetLookupText(full, "Looking up...")
+
+	local name = surnames and full or full:match("^[^%-]+")
+	if surnames and whoFirstName[Key(full)] then name = strsplit(SEP, full, 2) end
+	local query = 'n-"' .. name .. '"'
+	local origin = Enum and Enum.SocialWhoOrigin and Enum.SocialWhoOrigin.Social
+	if origin then C_FriendList.SendWho(query, origin) else C_FriendList.SendWho(query) end
+
+	local started = lastWho
+	C_Timer.After(WHO_COOLDOWN, function()
+		if whoFor and lastWho == started then FinishWho("No answer, try again") end
+	end)
+end
+
+-- Look for the player and update what we know: someone near or in the group, then the guild
+-- roster, then /who for the rest.
+local function LookUp(full)
+	if not full then return end
+	lookupKey, lookupText = nil, nil
+	local unit = FindUnit(full)
+	if unit then LearnUnit(unit, full) end
+	local inRoster = LearnFromRoster(full)
+	local info = GetInfo(full)
+	if info and info.race and (inRoster or (unit and Text((GetGuildInfo(unit))))) then
+		SetLookupText(full, "Updated")
+	else
+		StartWho(full)
+	end
+end
+
 -- ** Tooltip **
 
 local marked = false
@@ -348,6 +503,7 @@ local function OnUnitTooltip(tooltip)
 	if type(unit) ~= "string" or not NotSecret(UnitIsPlayer(unit)) then return end
 	local full = UnitCharacter(unit)
 	if not full then return end
+	if GetPlayer(full) then LearnUnit(unit, full) end
 	local notes = LiveNotes(GetPlayer(full))
 	if #notes == 0 then return end
 	marked = true
@@ -436,8 +592,15 @@ for i = 1, ROWS do
 	row:SetScript("OnClick", function(self)
 		selected = self.full
 		Refresh()
+		LookUp(selected)
 	end)
 	rows[i] = row
+end
+
+local function ClassColored(full, text)
+	local info = GetInfo(full)
+	local color = info and info.classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[info.classFile]
+	return color and color.colorStr and "|c" .. color.colorStr .. text .. "|r" or text
 end
 
 UpdateList = function()
@@ -448,7 +611,7 @@ UpdateList = function()
 		local row, entry = rows[i], shown[i + offset]
 		if entry then
 			row.full = entry.name
-			row.text:SetText(string.format("%s |cff808080(%d)|r%s %s", Short(entry.name), entry.count,
+			row.text:SetText(string.format("%s |cff808080(%d)|r%s %s", ClassColored(entry.name, Short(entry.name)), entry.count,
 				entry.mine and " |cffff8000*|r" or "", entry.summary))
 			row.sel:SetShown(selected ~= nil and Key(selected) == Key(entry.name))
 			row:Show()
@@ -465,16 +628,31 @@ end)
 
 local header = UI:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
 header:SetPoint("TOPLEFT", 222, -32)
-header:SetPoint("RIGHT", -16, 0)
+header:SetPoint("TOPRIGHT", -16, -32)
 header:SetJustifyH("LEFT")
 
+local infoText = UI:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+infoText:SetPoint("TOPLEFT", 222, -53)
+infoText:SetPoint("TOPRIGHT", -16, -53)
+infoText:SetJustifyH("LEFT")
+infoText:SetWordWrap(false)
+
+local guildText = UI:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+guildText:SetPoint("TOPLEFT", 222, -67)
+guildText:SetPoint("TOPRIGHT", -16, -67)
+guildText:SetJustifyH("LEFT")
+guildText:SetWordWrap(false)
+
 local othersLabel = UI:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-othersLabel:SetPoint("TOPLEFT", 222, -58)
+othersLabel:SetPoint("TOPLEFT", 222, -86)
 othersLabel:SetText("Notes from others")
 
+local lookupLabel = UI:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+lookupLabel:SetPoint("TOPRIGHT", -16, -86)
+
 local readScroll = CreateFrame("ScrollFrame", nil, UI, "UIPanelScrollFrameTemplate")
-readScroll:SetPoint("TOPLEFT", 222, -74)
-readScroll:SetSize(322, 150)
+readScroll:SetPoint("TOPLEFT", 222, -102)
+readScroll:SetSize(322, 122)
 local readChild = CreateFrame("Frame", nil, readScroll)
 readChild:SetSize(322, 1)
 readScroll:SetScrollChild(readChild)
@@ -607,8 +785,22 @@ deleteButton:SetScript("OnClick", function()
 	Refresh()
 end)
 
+-- Two lines: level, race and class, then the guild.
+local function InfoLines(full)
+	local info = GetInfo(full) or {}
+	local unknown = "|cff808080-|r"
+	local guild = info.guild == "" and "|cff808080none|r" or info.guild or unknown
+	return string.format("|cffffd100Level:|r %s   |cffffd100Race:|r %s   |cffffd100Class:|r %s", info.level or unknown,
+		info.race or unknown, info.class and ClassColored(full, info.class) or unknown), "|cffffd100Guild:|r " .. guild
+end
+
 local function ShowSelected(reloadEdit)
 	local enabled = selected ~= nil
+	local details, guild = "", ""
+	if enabled then details, guild = InfoLines(selected) end
+	infoText:SetText(details)
+	guildText:SetText(guild)
+	lookupLabel:SetText(enabled and lookupKey == Key(selected) and lookupText or "")
 	header:SetText(enabled and Short(selected) or "|cff808080Pick a player on the left|r")
 	editBox:EnableMouse(enabled)
 	if not enabled then editBox:ClearFocus() end
@@ -672,6 +864,7 @@ search:SetScript("OnEnterPressed", function(self)
 	end
 	self:ClearFocus()
 	Refresh()
+	if text ~= "" then LookUp(selected) end
 end)
 
 UI:SetScript("OnShow", function() Refresh() end)
@@ -684,6 +877,7 @@ local function OpenFor(full)
 	UI:Show()
 	Refresh()
 	editBox:SetFocus()
+	LookUp(selected)
 end
 
 function RatCatcherNotes_Toggle()
@@ -918,6 +1112,10 @@ events:SetScript("OnEvent", function(self, event, ...)
 		end
 		MigrateNames(UnitName("player") .. "-" .. myRealm)
 		Prune()
+		db.info = db.info or {}
+		for key in pairs(db.info) do
+			if not db.players[key] then db.info[key] = nil end
+		end
 		db.minimap = db.minimap or {}
 		UpdateMinimapButton()
 
@@ -925,6 +1123,7 @@ events:SetScript("OnEvent", function(self, event, ...)
 		self:RegisterEvent("CHAT_MSG_ADDON")
 		self:RegisterEvent("PLAYER_LOGOUT")
 		self:RegisterEvent("IGNORELIST_UPDATE")
+		self:RegisterEvent("WHO_LIST_UPDATE")
 		-- the ignore list comes in during login; start comparing once it is there
 		C_Timer.After(10, function()
 			ignoreReady = true
@@ -950,6 +1149,8 @@ events:SetScript("OnEvent", function(self, event, ...)
 	elseif event == "CHAT_MSG_ADDON" then
 		local prefix, text, channel, sender = ...
 		if prefix == PREFIX and channel == "GUILD" then OnAddonMessage(text, sender) end
+	elseif event == "WHO_LIST_UPDATE" then
+		OnWhoResult()
 	elseif event == "IGNORELIST_UPDATE" then
 		C_Timer.After(0.5, CheckIgnores)
 	elseif event == "PLAYER_LOGOUT" then
