@@ -600,7 +600,8 @@ end
 local function ClassColored(full, text)
 	local info = GetInfo(full)
 	local color = info and info.classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[info.classFile]
-	return color and color.colorStr and "|c" .. color.colorStr .. text .. "|r" or text
+	-- grey while the class is unknown: white would look like a priest
+	return "|c" .. (color and color.colorStr or "ff9d9d9d") .. text .. "|r"
 end
 
 UpdateList = function()
