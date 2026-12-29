@@ -328,7 +328,7 @@ local function SetMyNote(target, text, rating)
 end
 
 -- ** Level, race, class and guild **
--- db.info[key] = { race, class, classFile, guild, level }. Anything not known is nil (a player can be added
+-- db.info[key] = { race, class, classFile, guild, level, t }, t being when it was last updated. Anything not known is nil (a player can be added
 -- by hand without ever being seen); guild is "" for a player known to have no guild.
 -- Each client looks this up for itself, it is not part of the guild sync.
 
@@ -358,6 +358,7 @@ local function Learn(full, race, class, classFile, guild, level)
 	info.classFile = classFile or info.classFile
 	info.guild = guild or info.guild
 	info.level = level or info.level
+	info.t = Now()
 end
 
 local function LearnUnit(unit, full)
@@ -401,7 +402,8 @@ local function LearnFromRoster(full)
 	return false
 end
 
-local whoFor, whoQuiet			-- who the running /who is about; whether FriendsFrame is kept out of it
+local WHO_TIMEOUT = 10
+local whoFor					-- who the running /who is about
 local lastWho = -WHO_COOLDOWN
 local whoFirstName = {}			-- [key] = true: search for the first name alone next time
 
@@ -410,15 +412,41 @@ local function SetLookupText(full, text)
 	if Refresh then Refresh() end
 end
 
+-- The Who window opens itself when an answer comes in. While our own search runs, every other
+-- frame that listens for answers is kept from hearing about it.
+local whoEvents = CreateFrame("Frame")
+local silenced = {}				-- [frame] = true
+local windowWasOpen
+
+local function SilenceWho()
+	windowWasOpen = FriendsFrame ~= nil and FriendsFrame:IsShown()
+	local frames = GetFramesRegisteredForEvent and { GetFramesRegisteredForEvent("WHO_LIST_UPDATE") } or { FriendsFrame, WhoFrame }
+	for _, frame in pairs(frames) do
+		if frame ~= whoEvents and not frame:IsForbidden() and frame:IsEventRegistered("WHO_LIST_UPDATE") then
+			frame:UnregisterEvent("WHO_LIST_UPDATE")
+			silenced[frame] = true
+		end
+	end
+end
+
+local function RestoreWho()
+	if whoFor then return end	-- a new search has started; its end restores them
+	C_FriendList.SetWhoToUi(WhoFrame ~= nil and WhoFrame:IsShown())
+	for frame in pairs(silenced) do frame:RegisterEvent("WHO_LIST_UPDATE") end
+	wipe(silenced)
+end
+
 local function FinishWho(text)
 	local full = whoFor
 	whoFor = nil
-	C_FriendList.SetWhoToUi(WhoFrame ~= nil and WhoFrame:IsShown())
-	if whoQuiet then
-		whoQuiet = false
-		-- not until this event has gone round, or the social window would still open on it
-		C_Timer.After(0, function() FriendsFrame:RegisterEvent("WHO_LIST_UPDATE") end)
-	end
+	-- a moment later, as the game can announce the same answer more than once
+	C_Timer.After(1, RestoreWho)
+	-- in case the window got to open some other way
+	C_Timer.After(0, function()
+		if not windowWasOpen and WhoFrame and WhoFrame:IsVisible() and not InCombatLockdown() then
+			HideUIPanel(FriendsFrame)
+		end
+	end)
 	SetLookupText(full, text)
 end
 
@@ -439,6 +467,9 @@ local function OnWhoResult()
 	FinishWho("Not found online")
 end
 
+whoEvents:RegisterEvent("WHO_LIST_UPDATE")
+whoEvents:SetScript("OnEvent", OnWhoResult)
+
 -- Only works straight from a click or key press; the game blocks it otherwise.
 local function StartWho(full)
 	if not C_FriendList or not C_FriendList.SendWho or not C_FriendList.SetWhoToUi then return end
@@ -448,10 +479,8 @@ local function StartWho(full)
 	end
 	lastWho = GetTime()
 	whoFor = full
-	-- the answer goes to the social window, which would open on it, instead of to chat
-	whoQuiet = FriendsFrame ~= nil and FriendsFrame:IsEventRegistered("WHO_LIST_UPDATE")
-	if whoQuiet then FriendsFrame:UnregisterEvent("WHO_LIST_UPDATE") end
-	C_FriendList.SetWhoToUi(true)
+	SilenceWho()
+	C_FriendList.SetWhoToUi(true)	-- an event with the answer, not lines in the chat
 	SetLookupText(full, "Looking up...")
 
 	local name = surnames and full or full:match("^[^%-]+")
@@ -461,7 +490,7 @@ local function StartWho(full)
 	if origin then C_FriendList.SendWho(query, origin) else C_FriendList.SendWho(query) end
 
 	local started = lastWho
-	C_Timer.After(WHO_COOLDOWN, function()
+	C_Timer.After(WHO_TIMEOUT, function()
 		if whoFor and lastWho == started then FinishWho("No answer, try again") end
 	end)
 end
@@ -638,9 +667,12 @@ infoText:SetPoint("TOPRIGHT", -16, -53)
 infoText:SetJustifyH("LEFT")
 infoText:SetWordWrap(false)
 
+local syncedText = UI:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+syncedText:SetPoint("TOPRIGHT", -16, -67)
+
 local guildText = UI:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 guildText:SetPoint("TOPLEFT", 222, -67)
-guildText:SetPoint("TOPRIGHT", -16, -67)
+guildText:SetPoint("TOPRIGHT", syncedText, "TOPLEFT", -8, 0)
 guildText:SetJustifyH("LEFT")
 guildText:SetWordWrap(false)
 
@@ -786,21 +818,23 @@ deleteButton:SetScript("OnClick", function()
 	Refresh()
 end)
 
--- Two lines: level, race and class, then the guild.
+-- Level, race and class; the guild; when these were last updated.
 local function InfoLines(full)
 	local info = GetInfo(full) or {}
 	local unknown = "|cff808080-|r"
 	local guild = info.guild == "" and "|cff808080none|r" or info.guild or unknown
 	return string.format("|cffffd100Level:|r %s   |cffffd100Race:|r %s   |cffffd100Class:|r %s", info.level or unknown,
-		info.race or unknown, info.class and ClassColored(full, info.class) or unknown), "|cffffd100Guild:|r " .. guild
+		info.race or unknown, info.class and ClassColored(full, info.class) or unknown), "|cffffd100Guild:|r " .. guild,
+		"|cffffd100Last synced:|r " .. (info.t and date("%Y-%m-%d %H:%M", info.t) or unknown)
 end
 
 local function ShowSelected(reloadEdit)
 	local enabled = selected ~= nil
-	local details, guild = "", ""
-	if enabled then details, guild = InfoLines(selected) end
+	local details, guild, synced = "", "", ""
+	if enabled then details, guild, synced = InfoLines(selected) end
 	infoText:SetText(details)
 	guildText:SetText(guild)
+	syncedText:SetText(synced)
 	lookupLabel:SetText(enabled and lookupKey == Key(selected) and lookupText or "")
 	header:SetText(enabled and Short(selected) or "|cff808080Pick a player on the left|r")
 	editBox:EnableMouse(enabled)
@@ -1124,7 +1158,6 @@ events:SetScript("OnEvent", function(self, event, ...)
 		self:RegisterEvent("CHAT_MSG_ADDON")
 		self:RegisterEvent("PLAYER_LOGOUT")
 		self:RegisterEvent("IGNORELIST_UPDATE")
-		self:RegisterEvent("WHO_LIST_UPDATE")
 		-- the ignore list comes in during login; start comparing once it is there
 		C_Timer.After(10, function()
 			ignoreReady = true
@@ -1150,8 +1183,6 @@ events:SetScript("OnEvent", function(self, event, ...)
 	elseif event == "CHAT_MSG_ADDON" then
 		local prefix, text, channel, sender = ...
 		if prefix == PREFIX and channel == "GUILD" then OnAddonMessage(text, sender) end
-	elseif event == "WHO_LIST_UPDATE" then
-		OnWhoResult()
 	elseif event == "IGNORELIST_UPDATE" then
 		C_Timer.After(0.5, CheckIgnores)
 	elseif event == "PLAYER_LOGOUT" then
